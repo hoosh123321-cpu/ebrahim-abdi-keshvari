@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+  <meta charset="UTF-8">
+  <title>بازی مختصات – نسخه ۱۵ اصلاح‌شده</title>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.5.1/dist/confetti.browser.min.js"></script>
+  <style>
+    body { margin:0; padding:0; font-family: sans-serif; text-align: center; }
+    #startScreen, #gameScreen { padding: 10px; }
+    #grid { border:1px solid #333; touch-action: none; display:block; margin: 10px auto; }
+    input { width: 120px; margin: 5px; font-size: 24px; padding: 8px; text-align:center; }
+    button { font-size: 24px; padding: 15px 30px; margin: 10px; }
+    .point-input { margin: 20px 0; font-size: 28px; }
+    .bracket-box { display:flex; justify-content:center; align-items:center; }
+    .bracket-left { font-size:70px; margin-right:10px; }
+    .bracket-right { font-size:70px; margin-left:10px; }
+    .coords-column { display:flex; flex-direction:column; }
+    #message { font-weight: bold; margin-top: 10px; font-size: 48px; color: green; }
+    #overlay { position: fixed; top:0; left:0; right:0; bottom:0;
+      background: rgba(0,0,0,0.7); display:flex; align-items:center; justify-content:center;
+      opacity:0; visibility:hidden; transition: opacity .5s; z-index: 100;
+      flex-direction: column; color: white; font-size: 72px; padding: 20px; }
+    #overlay.show { opacity:1; visibility:visible; }
+    #overlay button { font-size: 48px; padding: 20px 40px; margin-top: 20px; }
+    ul { list-style:none; padding:0; font-size:64px; }
+  </style>
+</head>
+<body>
+  <div id="startScreen">
+    <h1>بازی مختصات</h1>
+    <input id="studentName" type="text" placeholder="نام و نام خانوادگی"><br>
+    <input id="studentGrade" type="text" placeholder="پایه تحصیلی"><br>
+    <input id="lessonName" type="text" placeholder="نام درس"><br>
+    <button id="startBtn">ورود به بازی</button>
+  </div>
+
+  <div id="gameScreen" style="display:none;">
+    <h2>دو مرحله‌ای</h2>
+    <canvas id="grid" width="800" height="800"></canvas>
+    <div id="stage1">
+      <div id="inputs"></div>
+      <button id="checkBtn">بررسی پاسخ‌های مرحله ۱</button>
+    </div>
+    <div id="stage2" style="display:none;">
+      <p style="font-size:48px;">مرحله ۲: مختصات زیر را لمس کنید:</p>
+      <ul id="teacherList"></ul>
+    </div>
+    <div id="message"></div>
+  </div>
+
+  <div id="overlay">
+    <div id="congratsText"></div>
+    <button id="continueBtn">پایان</button>
+  </div>
+
+<script>
+let studentName='', studentGrade='', lessonName='';
+const colors = {A:'#e41a1c', B:'#377eb8', C:'#4daf4a'};
+const startBtn=document.getElementById('startBtn');
+const startScreen=document.getElementById('startScreen');
+const gameScreen=document.getElementById('gameScreen');
+const overlay=document.getElementById('overlay');
+const congratsText=document.getElementById('congratsText');
+const canvas=document.getElementById('grid');
+const ctx=canvas.getContext('2d');
+const size=canvas.width, half=size/2;
+const step=size/10;
+let points=[], teacherPoints=[], teacherLabels=[];
+let stage=1, foundCount=0;
+
+// Start game
+startBtn.onclick=()=>{
+  let n=document.getElementById('studentName').value.trim();
+  let g=document.getElementById('studentGrade').value.trim();
+  let l=document.getElementById('lessonName').value.trim();
+  if(!n||!g||!l){ alert('لطفاً نام، پایه و نام درس را وارد کنید.'); return; }
+  studentName=n; studentGrade=g; lessonName=l;
+  startScreen.style.display='none';
+  gameScreen.style.display='block';
+  initStage1();
+};
+
+// Draw double arrows
+function drawArrow(x1,y1,x2,y2){
+  const head=15, ang=Math.atan2(y2-y1,x2-x1);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2);
+  ctx.lineTo(x2-head*Math.cos(ang-Math.PI/6), y2-head*Math.sin(ang-Math.PI/6));
+  ctx.moveTo(x2,y2); ctx.lineTo(x2-head*Math.cos(ang+Math.PI/6), y2-head*Math.sin(ang+Math.PI/6));
+  ctx.stroke();
+  const ang2=ang+Math.PI;
+  ctx.beginPath(); ctx.moveTo(x1,y1);
+  ctx.lineTo(x1+head*Math.cos(ang2-Math.PI/6), y1+head*Math.sin(ang2-Math.PI/6));
+  ctx.moveTo(x1,y1); ctx.lineTo(x1+head*Math.cos(ang2+Math.PI/6), y1+head*Math.sin(ang2+Math.PI/6));
+  ctx.stroke();
+}
+
+// Draw grid
+function drawGrid(){
+  ctx.clearRect(0,0,size,size);
+  ctx.strokeStyle='#ddd';
+  for(let i=-5;i<=5;i++){
+    let pos=(i+5)*step;
+    ctx.beginPath(); ctx.moveTo(pos,0); ctx.lineTo(pos,size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,pos); ctx.lineTo(size,pos); ctx.stroke();
+  }
+  ctx.lineWidth=3; ctx.strokeStyle='red';
+  drawArrow(0,half,size,half);
+  ctx.strokeStyle='blue';
+  drawArrow(half,size,half,0);
+  ctx.lineWidth=1;
+}
+
+// Generate points
+function genPoints(){ points=[]; while(points.length<3){
+    let x=Math.floor(Math.random()*11)-5, y=Math.floor(Math.random()*11)-5;
+    if(!points.some(p=>p.x===x&&p.y===y)) points.push({x,y});
+}}
+
+// Draw point
+function drawPoint(x,y,lab){
+  let px=half+x*step, py=half-y*step;
+  ctx.fillStyle=colors[lab]; ctx.beginPath(); ctx.arc(px,py,15,0,2*Math.PI); ctx.fill();
+  ctx.fillStyle='black'; ctx.font='20px sans-serif';
+  ctx.textAlign='right'; ctx.textBaseline='top';
+  ctx.fillText(lab, px-12, py+12);
+}
+
+// Build Stage1 Inputs
+function buildInputs(){
+  let c=document.getElementById('inputs'); c.innerHTML='';
+  ['A','B','C'].forEach((l,i)=>{
+    let div=document.createElement('div'); div.className='point-input';
+    div.innerHTML = `
+      <span style="color:${colors[l]}; font-weight:bold;">نقطه ${l}:</span>
+      <div class="bracket-box">
+        <div class="bracket-left">[</div>
+        <div class="coords-column">
+          <input id="x${i}" type="number" min="-5" max="5">
+          <input id="y${i}" type="number" min="-5" max="5">
+        </div>
+        <div class="bracket-right">]</div>
+      </div>`;
+    c.appendChild(div);
+  });
+}
+
+// Teacher Points
+function genTeacherPoints(){ teacherPoints=[]; teacherLabels=['X','Y','Z'];
+  while(teacherPoints.length<3){
+    let x=Math.floor(Math.random()*11)-5, y=Math.floor(Math.random()*11)-5;
+    if(!teacherPoints.some(p=>p.x===x&&p.y===y)) teacherPoints.push({x,y});
+}}
+
+function listTeacherPoints(){
+  let ul=document.getElementById('teacherList'); ul.innerHTML='';
+  teacherPoints.forEach((p,i)=>{
+    let li=document.createElement('li');
+    li.innerHTML = `
+      نقطه ${teacherLabels[i]}:
+      <div class="bracket-box">
+        <div class="bracket-left">[</div>
+        <div class="coords-column">
+          <div>${p.x}</div>
+          <div>${p.y}</div>
+        </div>
+        <div class="bracket-right">]</div>
+      </div>`;
+    ul.appendChild(li);
+  });
+}
+
+// Init Stage1
+function initStage1(){
+  stage=1; foundCount=0;
+  drawGrid(); genPoints(); buildInputs();
+  points.forEach((p,i)=> drawPoint(p.x,p.y,['A','B','C'][i]));
+}
+
+// Check Stage1
+document.getElementById('checkBtn').onclick=()=>{
+  let ok=true;
+  for(let i=0;i<3;i++){
+    let xi=parseInt(document.getElementById('x'+i).value),
+        yi=parseInt(document.getElementById('y'+i).value);
+    if(xi!==points[i].x || yi!==points[i].y){ ok=false; break; }
+  }
+  if(ok) startStage2();
+  else document.getElementById('message').textContent='❌ اشتباه! دوباره امتحان کن.';
+};
+
+// Start Stage2
+function startStage2(){
+  document.getElementById('stage1').style.display='none';
+  document.getElementById('stage2').style.display='block';
+  drawGrid(); genTeacherPoints(); listTeacherPoints(); stage=2;
+}
+
+// Stage2 click
+canvas.addEventListener('click', e=>{
+  if(stage!==2) return;
+  let rect=canvas.getBoundingClientRect();
+  let cx=e.clientX-rect.left, cy=e.clientY-rect.top;
+  let gx=Math.round((cx-half)/step), gy=Math.round((half-cy)/step);
+  let idx=teacherPoints.findIndex(p=>p.x===gx && p.y===gy);
+  if(idx>=0){
+    drawPoint(teacherPoints[idx].x, teacherPoints[idx].y, teacherLabels[idx]);
+    teacherPoints.splice(idx,1); teacherLabels.splice(idx,1);
+    foundCount++;
+    if(foundCount===3) showOverlay();
+  }
+});
+
+// Show overlay
+function showOverlay(){
+  congratsText.innerHTML=`🎉 تبریک ${studentName}!<br>پایه: ${studentGrade}<br>درس: ${lessonName} 🎉`;
+  overlay.classList.add('show');
+  confetti({ particleCount:500, spread:200, origin:{ y:0.2 } });
+  document.getElementById('continueBtn').onclick=()=> overlay.classList.remove('show');
+}
+</script>
+</body>
+</html>
